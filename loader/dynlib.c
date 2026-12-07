@@ -217,8 +217,9 @@ void glTexImage2D_wrapper(GLenum target, GLint level, GLint internalformat, GLsi
  */
     // NEAREST: the engine's only texture is its 400x240 software framebuffer, upscaled 2.4x to 960x544;
     // LINEAR made it blurry and bled the unused texture area into the right/bottom screen edge.
-    glTexParameteri(target, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(target, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    // cfg_smooth (menu "Filter") picks LINEAR; may show a thin line at the right/bottom edge (see above).
+    glTexParameteri(target, GL_TEXTURE_MIN_FILTER, cfg_smooth ? GL_LINEAR : GL_NEAREST);
+    glTexParameteri(target, GL_TEXTURE_MAG_FILTER, cfg_smooth ? GL_LINEAR : GL_NEAREST);
 
     GLenum err = glGetError();
     if (err != GL_NO_ERROR) game_log("[GL] glTexImage2D ERROR: %x\n", err);
@@ -237,6 +238,10 @@ void glTexSubImage2D_wrapper(GLenum target, GLint level, GLint xoffset, GLint yo
     glGetError();
 
     if (format == GL_RGB && type == GL_UNSIGNED_SHORT_5_6_5) {
+        if (width == 400 && height == 240) {
+            extern int fxaa_next_draw;
+            fxaa_next_draw = 1;
+        }
 #if defined(RGB565_MODE_NATIVE)
         glTexSubImage2D(target, level, xoffset, yoffset, width, height, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, pixels);
 #else
@@ -390,7 +395,94 @@ void glDrawArrays_wrapper(GLenum mode, GLint first, GLsizei count) {
         glTexCoordPointer(pending_fixed_texcoord_size, GL_FLOAT, 0, fixed_texcoord_buf);
     }
 
+    extern int fxaa_try_draw(void);
+    if (fxaa_try_draw()) return;
     glDrawArrays(mode, first, count);
+}
+
+int fxaa_next_draw = 0;
+int fxaa_try_draw(void) {
+    if (!fxaa_next_draw) return 0;
+    fxaa_next_draw = 0;
+    if (!cfg_fxaa || g_engine_fb_tex_w <= 0 || g_engine_fb_tex_h <= 0) return 0;
+    static GLuint prog = 0;
+    static GLint loc_tex = -1, loc_texel = -1;
+    static int tried = 0;
+    if (!tried) {
+        tried = 1;
+        static const char *vs_src =
+            "void main(float2 position : POSITION, float2 texcoord : TEXCOORD0, "
+            "out float4 oPosition : POSITION, out float2 oTexcoord : TEXCOORD0) { "
+            "oPosition = float4(position.x, position.y, 0.0, 1.0); oTexcoord = texcoord; }";
+        static const char *fs_src =
+            "float luma(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); } "
+            "void main(float2 tc : TEXCOORD0, out float4 color : COLOR, uniform sampler2D tex, uniform float2 texel) { "
+            "float3 rgbM = tex2D(tex, tc).rgb; "
+            "float3 rgbNW = tex2D(tex, tc + float2(-texel.x, -texel.y)).rgb; "
+            "float3 rgbNE = tex2D(tex, tc + float2( texel.x, -texel.y)).rgb; "
+            "float3 rgbSW = tex2D(tex, tc + float2(-texel.x,  texel.y)).rgb; "
+            "float3 rgbSE = tex2D(tex, tc + float2( texel.x,  texel.y)).rgb; "
+            "float lM = luma(rgbM), lNW = luma(rgbNW), lNE = luma(rgbNE), lSW = luma(rgbSW), lSE = luma(rgbSE); "
+            "float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE))); "
+            "float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE))); "
+            "float2 dir = float2(-((lNW + lNE) - (lSW + lSE)), (lNW + lSW) - (lNE + lSE)); "
+            "float dirReduce = max((lNW + lNE + lSW + lSE) * 0.03125, 0.0078125); "
+            "float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce); "
+            "dir = clamp(dir * rcpDirMin, float2(-8.0, -8.0), float2(8.0, 8.0)) * texel; "
+            "float3 rgbA = 0.5 * (tex2D(tex, tc + dir * (1.0/3.0 - 0.5)).rgb + tex2D(tex, tc + dir * (2.0/3.0 - 0.5)).rgb); "
+            "float3 rgbB = rgbA * 0.5 + 0.25 * (tex2D(tex, tc + dir * -0.5).rgb + tex2D(tex, tc + dir * 0.5).rgb); "
+            "float lB = luma(rgbB); "
+            "color = float4((lB < lMin || lB > lMax) ? rgbA : rgbB, 1.0); }";
+        GLuint vs = glCreateShader(GL_VERTEX_SHADER), fs = glCreateShader(GL_FRAGMENT_SHADER);
+        glShaderSource(vs, 1, &vs_src, NULL); glCompileShader(vs);
+        glShaderSource(fs, 1, &fs_src, NULL); glCompileShader(fs);
+        GLint ok1 = 0, ok2 = 0;
+        glGetShaderiv(vs, GL_COMPILE_STATUS, &ok1);
+        glGetShaderiv(fs, GL_COMPILE_STATUS, &ok2);
+        if (ok1 && ok2) {
+            GLuint p = glCreateProgram();
+            glAttachShader(p, vs); glAttachShader(p, fs);
+            glBindAttribLocation(p, 0, "position");
+            glBindAttribLocation(p, 1, "texcoord");
+            glLinkProgram(p);
+            GLint ok3 = 0;
+            glGetProgramiv(p, GL_LINK_STATUS, &ok3);
+            if (ok3) {
+                prog = p;
+                loc_tex = glGetUniformLocation(p, "tex");
+                loc_texel = glGetUniformLocation(p, "texel");
+            } else glDeleteProgram(p);
+        }
+        glDeleteShader(vs); glDeleteShader(fs);
+    }
+    if (!prog) return 0;
+    GLboolean va = glIsEnabled(GL_VERTEX_ARRAY);
+    GLboolean tca = glIsEnabled(GL_TEXTURE_COORD_ARRAY);
+    GLboolean ca = glIsEnabled(GL_COLOR_ARRAY);
+    glDisableClientState(GL_VERTEX_ARRAY);
+    glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+    glDisableClientState(GL_COLOR_ARRAY);
+    static const GLfloat pos[] = { -1.0f, -1.0f, 1.0f, -1.0f, -1.0f, 1.0f, 1.0f, 1.0f };
+    GLfloat u = 400.0f / (GLfloat)g_engine_fb_tex_w, v = 240.0f / (GLfloat)g_engine_fb_tex_h;
+    GLfloat uv[] = { 0.0f, v, u, v, 0.0f, 0.0f, u, 0.0f };
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_BLEND);
+    glUseProgram(prog);
+    if (loc_tex >= 0) glUniform1i(loc_tex, 0);
+    if (loc_texel >= 0) glUniform2f(loc_texel, 1.0f / g_engine_fb_tex_w, 1.0f / g_engine_fb_tex_h);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, pos);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 0, uv);
+    glEnableVertexAttribArray(1);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glDisableVertexAttribArray(0);
+    glDisableVertexAttribArray(1);
+    glUseProgram(0);
+    if (va) glEnableClientState(GL_VERTEX_ARRAY);
+    if (tca) glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+    if (ca) glEnableClientState(GL_COLOR_ARRAY);
+    return 1;
 }
 
 /**
@@ -577,7 +669,7 @@ void glViewport_wrapper(GLint x, GLint y, GLsizei width, GLsizei height) {
         game_log("[GL] glViewport x=%d y=%d w=%d h=%d (Forcing 960x544)\n", x, y, width, height);
         log++;
     }
-    glViewport(0, 0, 960, 544);
+    glViewport(cfg_aspect ? 27 : 0, 0, cfg_aspect ? 906 : 960, 544); // 400x240 is 5:3
 }
 
 /**

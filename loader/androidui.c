@@ -14,6 +14,7 @@
 #include "../lib/stb/stb_image.h"
 
 #include "androidui.h"
+#include "config.h"
 #include "htmlview.h"
 
 extern void game_log(const char *fmt, ...);
@@ -62,6 +63,19 @@ static androidui_tex g_tex_btn_later     = { "button_later_01_global.png" };
 static htmlview *g_about_text = NULL;
 static htmlview *g_help_text = NULL;
 static htmlview *g_help_title = NULL;
+static float g_panel_w_px = 0.0f;
+
+/** (Re)builds the About/Help pages, e.g. after the text language changed (htmlview.c picks the file). */
+void androidui_reload_text(void) {
+    if (g_panel_w_px <= 0.0f) return; // androidui_load() not run yet: it will load them
+    htmlview_free(g_about_text);
+    htmlview_free(g_help_text);
+    g_about_text = htmlview_load("about", g_panel_w_px, INFO_FONT_PX);
+    g_help_text = htmlview_load("help_eng", g_panel_w_px, INFO_FONT_PX);
+    static const char *const help[] = { "HELP", "AYUDA", "AJUDA" }; // ui_help_bg banner is empty
+    htmlview_free(g_help_title);
+    g_help_title = htmlview_make_label(help[cfg_lang], 18.0f, 0xFFFFFFFFu);
+}
 
 static int androidui_load_one(androidui_tex *t) {
 /**< @brief ui_status==5000 (UI_STATUS_REPLY_PAGE): "rate the app" popup that Natives. */
@@ -120,13 +134,8 @@ void androidui_load(int screen_w, int screen_h) {
     androidui_load_one(&g_tex_btn_write);
     androidui_load_one(&g_tex_btn_later);
 
-    float panel_w_px = INFO_BOX_W_PX * (float) screen_w / INFO_IMG_W;
-    g_about_text = htmlview_load("about", panel_w_px, INFO_FONT_PX);
-    g_help_text = htmlview_load("help_eng", panel_w_px, INFO_FONT_PX);
-/**
- * @brief "HELP" by hand on the empty ui_help_bg banner.
- */
-    g_help_title = htmlview_make_label("HELP", 18.0f, 0xFFFFFFFFu);
+    g_panel_w_px = INFO_BOX_W_PX * (float) screen_w / INFO_IMG_W;
+    androidui_reload_text(); // About/Help pages + "HELP" drawn by hand on the empty ui_help_bg banner
 }
 
 /**

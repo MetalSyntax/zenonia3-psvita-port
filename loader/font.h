@@ -17,6 +17,8 @@ int gfa_font_descent(float px);
  * @brief Font raster backend for GFA bridge (NexusFont.java).
  */
 float gfa_font_advance(float px, uint32_t cp);
+/** Accented Latin-1 letter -> its base letter (others unchanged). */
+uint32_t gfa_font_fold(uint32_t cp);
 float gfa_font_text_width(float px, const uint32_t *cps, int n);
 
 /**

@@ -14,6 +14,7 @@
 
 #include "audio.h"
 #include "font.h"
+#include "config.h"
 
 extern void game_log(const char *fmt, ...);
 
@@ -21,6 +22,14 @@ extern void game_log(const char *fmt, ...);
  * @brief readAssets/isAssetExist are always called with the same relative path (the engine calls isAssetExist(path) before deciding if it's worth).
  */
 static int zenonia_resolve_asset_path(const char *name, char *out, size_t out_size) {
+    // Translated text tables (CMvStrMgr/CMvXlsMgr ask for "data/<Tbl>.zt1") and story dialogue
+    // (CMvGameScriptMgr::LoadDialog); missing files fall back to English.
+    const char *lang = config_lang_dir(cfg_lang);
+    if (lang && (strncmp(name, "data/", 5) == 0 || strcmp(name, "script/output_dlg.zt1") == 0)) {
+        snprintf(out, out_size, "ux0:data/zenonia3/assets/data/%s/%s", lang, strchr(name, '/') + 1);
+        if (access(out, F_OK) == 0) return 1;
+    }
+
     snprintf(out, out_size, "ux0:data/zenonia3/%s", name);
     if (access(out, F_OK) == 0) return 1;
 
@@ -33,7 +42,7 @@ static int zenonia_resolve_asset_path(const char *name, char *out, size_t out_si
 /**
  * @brief Bridge so that readAssets serves the TWO different consumers that has the engine --- "Dalvik's ArrayObject" trick (16 byte header + raw).
  */
-#define ZENONIA_DALVIK_REGISTRY_MAX 1024
+#define ZENONIA_DALVIK_REGISTRY_MAX 4096 // every readAssets stays registered; live language switches reload tables
 static void *g_dalvik_registry[ZENONIA_DALVIK_REGISTRY_MAX];
 static int g_dalvik_registry_count = 0;
 
@@ -391,7 +400,7 @@ static int gfa_decode_utf8(const char *s, uint32_t *out, int max) {
         } else if ((*p & 0xF8) == 0xF0 && (p[1] & 0xC0) == 0x80 && (p[2] & 0xC0) == 0x80 && (p[3] & 0xC0) == 0x80) {
             cp = ((*p & 0x07) << 18) | ((p[1] & 0x3F) << 12) | ((p[2] & 0x3F) << 6) | (p[3] & 0x3F); p += 4;
         } else { cp = '?'; p++; }
-        out[n++] = cp;
+        out[n++] = cfg_accents ? cp : gfa_font_fold(cp);
     }
     return n;
 }

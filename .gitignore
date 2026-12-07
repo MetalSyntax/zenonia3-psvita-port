@@ -55,3 +55,5 @@ psvita-port-toolkit/
 extracted_toolkit/
 *.png.bak
 *_.png
+# Translation templates embed the original English game text (DMCA): local only
+zenonia3_translation/

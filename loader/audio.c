@@ -94,6 +94,13 @@ static SceUID audio_mutex = -1;
 static SceUID audio_thread_id = -1;
 static int audio_port = -1;
 static volatile int audio_running = 0;
+static volatile int g_master_volume = 100;
+
+void audio_set_master_volume(int percent) {
+    if (percent < 0) percent = 0;
+    if (percent > 100) percent = 100;
+    g_master_volume = percent;
+}
 
 static void voice_close(voice_t *v) {
     if (v->active) {
@@ -190,6 +197,15 @@ static int audio_thread(SceSize args, void *argp) {
             }
         }
         sceKernelUnlockMutex(audio_mutex, 1);
+
+        int vol = g_master_volume;
+        if (vol == 0) {
+            memset(mix, 0, sizeof(mix));
+        } else if (vol < 100) {
+            for (int i = 0; i < AUDIO_GRAIN * 2; i++) {
+                mix[i] = (int16_t)(((int)mix[i] * vol) / 100);
+            }
+        }
 
 /**
  * @brief Port audio player, adapted from Zenonia 2 (same engine) with two real differences from Zenonia 3: 1.

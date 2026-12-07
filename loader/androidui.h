@@ -5,6 +5,7 @@
  * @brief Which menu button (if any) falls under (sx,sy).
  */
 void androidui_load(int screen_w, int screen_h);
+void androidui_reload_text(void); /**< About/Help pages again (text language changed). */
 void androidui_draw(int ui_status, int screen_w, int screen_h);
 
 /**

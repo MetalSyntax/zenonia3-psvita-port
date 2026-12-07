@@ -62,6 +62,7 @@ include_directories(
   ./common # para debugScreenPrintf()
   ./lib    # para <falso_jni/FalsoJNI.h>
   ./lib/vitagl/source # vitaGL vendorizado (ver bloque vitaGL_lib mas abajo), antes del vitaGL.h del sysroot de vitasdk
+  "/Volumes/TOSHIBA EXT/PSVITA Develop/menu-extras-vita/include"
 )
 
 link_directories(
@@ -133,7 +134,10 @@ add_custom_target(vitashark_lib
 )
 add_dependencies(${PROJECT_NAME} vitashark_lib)
 
+add_subdirectory("/Volumes/TOSHIBA EXT/PSVITA Develop/menu-extras-vita" vita_extras_menu)
+
 target_link_libraries(${PROJECT_NAME}
+  vita_extras_menu
   "${CMAKE_SOURCE_DIR}/lib/vitagl/libvitaGL.a"
 ## @brief vitaGL trae un preprocesador de shaders en C++ (expression.cpp):
 ## aunque el resto del proyecto es C, hace falta el runtime de C++ (new/
@@ -173,10 +177,27 @@ vita_create_vpk(${PROJECT_NAME}.vpk ${VITA_TITLEID} ${PROJECT_NAME}.self
   VERSION ${VITA_VERSION}
   NAME ${VITA_APP_NAME}
   FILE sce_sys/icon0.png sce_sys/icon0.png
-  FILE sce_sys/pic0.png sce_sys/pic0.png
   FILE sce_sys/livearea/contents/bg0.png sce_sys/livearea/contents/bg0.png
   FILE sce_sys/livearea/contents/startup.png sce_sys/livearea/contents/startup.png
   FILE sce_sys/livearea/contents/template.xml sce_sys/livearea/contents/template.xml
+  FILE extras/manual/en/001.png sce_sys/manual/001.png
+  FILE extras/manual/en/002.png sce_sys/manual/002.png
+  FILE extras/manual/en/003.png sce_sys/manual/003.png
+  FILE extras/manual/en/001.png sce_sys/manual/01/001.png
+  FILE extras/manual/en/002.png sce_sys/manual/01/002.png
+  FILE extras/manual/en/003.png sce_sys/manual/01/003.png
+  FILE extras/manual/en/001.png sce_sys/manual/18/001.png
+  FILE extras/manual/en/002.png sce_sys/manual/18/002.png
+  FILE extras/manual/en/003.png sce_sys/manual/18/003.png
+  FILE extras/manual/es/001.png sce_sys/manual/03/001.png
+  FILE extras/manual/es/002.png sce_sys/manual/03/002.png
+  FILE extras/manual/es/003.png sce_sys/manual/03/003.png
+  FILE extras/manual/pt/001.png sce_sys/manual/07/001.png
+  FILE extras/manual/pt/002.png sce_sys/manual/07/002.png
+  FILE extras/manual/pt/003.png sce_sys/manual/07/003.png
+  FILE extras/manual/pt/001.png sce_sys/manual/17/001.png
+  FILE extras/manual/pt/002.png sce_sys/manual/17/002.png
+  FILE extras/manual/pt/003.png sce_sys/manual/17/003.png
 ## @brief Decodificador OGG Vorbis (Tremor, punto fijo) para loader/audio.
 ## @note See `docs/CMakeLists.md:138` for detailed design rationale.
   FILE font.ttf font.ttf

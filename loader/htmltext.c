@@ -1,6 +1,10 @@
 #include <string.h>
 
+#include <stdint.h>
+
 #include "htmltext.h"
+#include "config.h"
+#include "font.h"
 
 static int append_char(char *out, int *len, int cap, char c) {
     if (*len + 1 >= cap) return 0;
@@ -85,6 +89,14 @@ int htmltext_extract(const char *html, char *out, int out_cap) {
         }
 
         unsigned char c = (unsigned char) *p;
+        if ((c == 0xC2 || c == 0xC3) && ((unsigned char) p[1] & 0xC0) == 0x80) {
+            // UTF-8 Latin-1 (translated pages): one byte = its code point, composed by font.c
+            uint32_t cp = ((c & 0x1F) << 6) | ((unsigned char) p[1] & 0x3F);
+            append_char(out, &len, out_cap, (char) (cfg_accents ? cp : gfa_font_fold(cp)));
+            p += 2;
+            line_has_content = 1;
+            continue;
+        }
         if (c >= 0x80) {
 /**
  * @brief Sin decoder de la codepage real (euc-kr/etc.).

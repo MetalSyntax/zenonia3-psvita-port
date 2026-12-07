@@ -1075,3 +1075,80 @@ comandos, así que el log de build no lo muestra) y que el stamp de flags forzó
 completo de la lib. El parche de `system_app_mode` se mantiene (Z4 también lo conserva).
 
 **Verificado en consola (2026-09-27):** el usuario confirma que la imagen vuelve a verse con este build.
+
+## Fase 8: traducción ES/PT del texto + fila "Text language" en Start+Select (2026-11-13)
+
+Paridad con Zenonia2-vita (commit `cb2e6f8`). El menú Start+Select ya tenía remapeo, FPS y botones en
+pantalla; faltaba sólo el idioma.
+
+**Formatos (verificados contra `GVXLLoader::Create`/`ProcessCIH` y `CMvStrMgr/CMvXlsMgr::OpenTbl` en
+`decompiled_so`):** el motor pide `data/<Tbl>.zt1` (inglés = default; `korean/`/`japanese/` sólo si
+`CMvSystemMenu+0x348` es 1/2). `.zt1` y GST iguales a Z2. GXL: `u16 bpl, u16 cols, u16 rows, u8 tipo[cols]`,
+datos desde `10+cols`; tipo ≥11 = texto de `tipo-10` bytes, así que las columnas de texto salen del header
+(sin columnas "a mano" como en Z2). **Diferencia con Z2:** los números de las Xls se XORean en memoria tras
+cargar (`ProcessCIH`), por eso NO se puede copiar la tabla nueva encima del buffer como hacía Z2.
+
+**Cambio en caliente:** el propio juego tiene opción KOR/ENG/JPN (`CMvSystemMenu`, casos 0x7e8/0x7e9) que
+hace `CMvStrMgr::ReloadAll` + `CMvXlsMgr::ReloadAll` (cierran todo; `GetTbl` reabre perezosamente — las 717
+llamadas pasan por `GetTbl`, ninguna toca el array directo) + `CMvMap::RefreshNPCName`. `set_text_language()`
+(`main.c`) repite esa secuencia (exportada) y `java.c` sirve `data/X` desde `assets/data/<spa|por>/X` si
+existe. El diálogo de historia (`script/output_dlg.zt1`, 210 KB, no es GST) no se recarga: queda en inglés.
+Al arrancar sólo se aplican los textos del `.so` (los managers aún no existen y cargan ya del dir correcto).
+
+**Textos del `.so`:** casi todo el texto está en `data/`; sólo 15 literales (OK/YES/NO de popups, `-EMPTY-`,
+`Next Area:%s`, `Tip %d`, `%d Gold`, `STAGE CLEAR`, penalización al revivir...) se cambian vía
+`data/<lang>/libstrings.txt`, con la misma verificación texto+relleno de Z2 y rangos `.rodata`/`.data`
+del `.so` md5 `c2452a33...`.
+
+**Script:** `scripts/zt1_lang.py export|build|test` (`test` = repack idéntico de las 56 tablas + capacidad
+de celdas). Plantillas en `zenonia3_translation/es|pt/` (33 archivos c/u, ~3.900 textos: StrCODE, StrPopup,
+misiones, habilidades, tips, títulos, objetos, monstruos, mapas, NPC). Límite por texto: Xls = ancho de
+columna (se trunca), Str = `max(len+12, len*1.3)` y ≤255 (motor hace sprintf a buffers de 256; si no entra
+queda en inglés). Acentos plegados a ASCII (fuente ASCII + KSC5601). `StrHelp`/`StrHelpTitle` son coreano
+(sin usar), la ayuda real es `help_eng.html`: queda en inglés.
+
+**Otros:** `ZENONIA_DALVIK_REGISTRY_MAX` 1024→4096 (`java.c`): cada `readAssets` queda registrado para
+siempre y cada cambio de idioma relee ~50 tablas. Menú: `ROW_H` 30→28 para que entren 14 filas.
+
+**Pendiente (consola):** cambiar idioma desde el menú dentro de una partida (inventario, misiones, nombres de
+NPC en el mapa), confirmar que no hay crash al reabrir tablas y que el log muestra `[LANG] +spa: 15 textos`.
+
+## Fase 9: diálogos de historia, Ayuda/Acerca de, acentos y menú Vita traducidos (2026-11-14)
+
+**Diálogos (`script/output_dlg.zt1`).** Formato verificado contra `CMvGameScriptMgr::LoadDialog`/`GetString`:
+mismo que Zenonia 2/ILLUSIA 2 — `u32 n`, `u32 offset_absoluto[n]`, strings con NUL (3563, 193 KB). `GetString`
+hace `strcpy` a un buffer estático de 0x200 → límite 511 bytes (y `max(len+12, len*1.3)` para no desbordar la
+caja). Repack idéntico en `test`. `java.c` sirve `script/output_dlg.zt1` desde `assets/data/<lang>/`; al cambiar
+de idioma `set_text_language()` repite lo que hace el juego en su opción de idioma: `MC_knlFree(mgr+0x18)` +
+`CMvGameScriptMgr::LoadDialog` (exportados). `GetString` copia del buffer en cada dibujo, así que un diálogo
+abierto cambia en el acto. Plantillas en 12 trozos `output_dlg.NN.json` por idioma.
+
+**Ayuda/Acerca de.** `_html_about.json`/`_html_help_eng.json`: sólo el texto entre etiquetas; el build escribe
+`<lang>/about.html`/`help_eng.html` en UTF-8. `htmlview_load()` busca primero en el dir del idioma (fallback al
+inglés), `htmltext.c` decodifica UTF-8 Latin-1, y `androidui_reload_text()` (nueva, + `htmlview_free()`) rehace
+las dos páginas y la etiqueta "HELP"/"AYUDA"/"AJUDA" al cambiar de idioma.
+
+**Acentos.** La fuente principal del juego NO es bitmap: `CGsGraphics::CreateBFont` ignora los `.ft2` y crea
+`"driod-sans"` con `GxFontCreateOp{3, 2}` → encoding 2 = UTF-8 (`getCharUnitInfoFromStringPos` usa
+`utf8_leadsize`; los datos coreanos también son UTF-8). Cada glifo pasa por `GFA_SetString` → `font.c`
+(NanumGothic). NanumGothic no tiene á/ñ/ç (y su glifo U+0060 está vacío), así que `font.c` los **compone**: letra base
+de la misma fuente + marca de la misma fuente (`/` y `\` a 45 % para agudo/grave, `^`, `~`, dos `.`, `,` para la
+cedilla); la í usa la i cortada a la altura de la x; las mayúsculas acentuadas se dibujan al 78 % porque la
+celda de glifo (`fH+1` filas) no tiene lugar arriba. Vista previa renderizada en el host (mismo `font.c`, 11 px,
+celda de 12 filas). El build ya no pliega a ASCII: escribe UTF-8; si un texto no entra en su límite con acentos
+(2 bytes c/u) se pliega sólo ese. `accents = 0` en `config.txt` pliega en el decodificador UTF-8 del puente GFA
+(`gfa_font_fold`) — fallback sin tocar el pack.
+
+**Otros textos seguros.** Menú Start+Select traducido (tabla `T()` en `vitamenu.c`, anchos medidos < 800 px).
+No traducidos a propósito: `LOADING` (7 bytes de hueco en el `.so`, "CARGANDO" no entra), `START`/`MAIN_MENU`
+(nombres de analítica, no se muestran), `Jump to first map!` (debug), `StrHelp`/`StrHelpTitle` (coreano, sin uso),
+`XlsQUEST_backup` (no se carga) y el texto horneado en PNG/PZX.
+
+**Pendiente (consola):** cambiar de idioma con un diálogo abierto, abrir Ayuda/Acerca de en ES/PT, ver los acentos
+en menús/diálogos (en especial mayúsculas y ü), y `accents = 0`.
+
+**Resultado:** ES 7320/7327 y PT 7321/7327 textos (los que faltan son literales del `.so` iguales en ambos
+idiomas, p.ej. OK/NO, y líneas de debug "New conversation NNNN"). Diálogos: 3563/3563 por idioma, máx. 360
+bytes (< 511). Pack: `python3 scripts/zt1_lang.py zip` → `build/zenonia3_vita_traduccion_ES_PT.zip` (73 archivos).
+El disco externo se desmontó a mitad de la ronda (~00:45–00:51): se verificaron JSON, fuentes y VPK después;
+el trozo PT 11 se tradujo fuera del disco y se fusionó al volver.

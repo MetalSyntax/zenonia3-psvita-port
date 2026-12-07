@@ -239,12 +239,10 @@ static int press_menu_button(androidui_menu_hit hit) {
 /**
  * @brief Actions held this frame: bound buttons (config.c) + the left stick, which always moves.
  */
-static uint32_t actions_held(uint32_t buttons, const SceCtrlData *pad) {
+static uint32_t actions_held(uint32_t buttons) {
     uint32_t acts = 0;
     for (int a = 0; a < ACT_COUNT; a++)
         if (buttons & cfg_binds[a]) acts |= 1u << a;
-    if (pad->lx < 64) acts |= 1u << ACT_LEFT; else if (pad->lx > 192) acts |= 1u << ACT_RIGHT;
-    if (pad->ly < 64) acts |= 1u << ACT_UP;   else if (pad->ly > 192) acts |= 1u << ACT_DOWN;
     return acts;
 }
 
@@ -255,6 +253,83 @@ static uint32_t actions_held(uint32_t buttons, const SceCtrlData *pad) {
 extern volatile int g_ui_status;
 extern void zenonia_install_array_hooks(void);
 extern void zenonia_install_vbuttons_hook(so_module *mod);
+
+/**
+ * @brief Swaps the few UI strings hardcoded in libgameDSO.so with
+ *        assets/data/<dir>/libstrings.txt ("vaddr\tslot\ten\ttr" per line, written by
+ *        scripts/zt1_lang.py): en->tr, or tr->en when @p revert. A line is applied only if
+ *        the expected text and its NUL padding up to the slot are intact, so another .so
+ *        build or a stale file can't corrupt memory.
+ */
+static void lang_so_strings(const char *dir, int revert) {
+	char path[128], line[512], buf[256];
+	snprintf(path, sizeof(path), "ux0:data/zenonia3/assets/data/%s/libstrings.txt", dir);
+	FILE *f = fopen(path, "r");
+	if (!f) {
+		game_log("[LANG] %s no encontrado, textos del .so en ingles\n", path);
+		return;
+	}
+	int ok = 0, bad = 0;
+	while (fgets(line, sizeof(line), f)) {
+		char *a = strtok(line, "\t"), *c = strtok(NULL, "\t");
+		char *en = strtok(NULL, "\t"), *tr = strtok(NULL, "\r\n");
+		if (!tr) continue;
+		if (revert) { char *t = en; en = tr; tr = t; }
+		uintptr_t off = strtoul(a, NULL, 16);
+		size_t cap = strtoul(c, NULL, 10), le = strlen(en), lt = strlen(tr);
+		char *p = (char *)(zenonia3_mod.text_base + off);
+		// .rodata 0x122278-0x12d4dc, .data 0x147000-0x148114 (md5 c2452a33...)
+		int match = ((off >= 0x122278 && off + cap < 0x12d4dc) || (off >= 0x147000 && off + cap < 0x148114)) &&
+			cap < sizeof(buf) && lt <= cap && le <= cap && memcmp(p, en, le + 1) == 0;
+		for (size_t i = le + 1; match && i <= cap; i++) match = p[i] == 0;
+		if (!match) { bad++; continue; }
+		memset(buf, 0, cap + 1);
+		memcpy(buf, tr, lt);
+		kuKernelCpuUnrestrictedMemcpy(p, buf, cap + 1);
+		ok++;
+	}
+	fclose(f);
+	game_log("[LANG] %s%s: %d textos del .so, %d omitidos\n", revert ? "-" : "+", dir, ok, bad);
+}
+
+/**
+ * @brief Switches the text language (config.c langs[], 0 = English) at boot or live from the
+ *        Start + Select menu. Same sequence the game's own KOR/ENG/JPN option runs
+ *        (CMvSystemMenu, cases 0x7e8/0x7e9): CMvStrMgr/CMvXlsMgr::ReloadAll close every table
+ *        and GetTbl lazily reopens it, now from data/<dir>/ (java.c), then NPC names are
+ *        refreshed, story dialogue reloaded (same MC_knlFree + LoadDialog as the game) and the
+ *        About/Help pages rebuilt.
+ * @note ponytail: text the engine already copied into its own buffers (an open window)
+ *       keeps the old language until it is rebuilt.
+ */
+void set_text_language(int old, int lang) {
+	const char *od = config_lang_dir(old), *nd = config_lang_dir(lang);
+	if (od) lang_so_strings(od, 1);
+	if (nd) lang_so_strings(nd, 0);
+	void **str = (void **) so_symbol(&zenonia3_mod, "_ZN12CGsSingletonI9CMvStrMgrE13ms_pSingletonE");
+	void **xls = (void **) so_symbol(&zenonia3_mod, "_ZN12CGsSingletonI9CMvXlsMgrE13ms_pSingletonE");
+	void **map = (void **) so_symbol(&zenonia3_mod, "_ZN12CGsSingletonI6CMvMapE13ms_pSingletonE");
+	void (*str_reload)(void *) = (void *) so_symbol(&zenonia3_mod, "_ZN9CMvStrMgr9ReloadAllEv");
+	void (*xls_reload)(void *) = (void *) so_symbol(&zenonia3_mod, "_ZN9CMvXlsMgr9ReloadAllEv");
+	void (*npc_names)(void *) = (void *) so_symbol(&zenonia3_mod, "_ZN6CMvMap14RefreshNPCNameEv");
+	uint8_t **scr = (uint8_t **) so_symbol(&zenonia3_mod, "_ZN12CGsSingletonI16CMvGameScriptMgrE13ms_pSingletonE");
+	void (*load_dialog)(void *) = (void *) so_symbol(&zenonia3_mod, "_ZN16CMvGameScriptMgr10LoadDialogEv");
+	void (*knl_free)(void *) = (void *) so_symbol(&zenonia3_mod, "MC_knlFree");
+	game_log("[LANG] idioma: %s (acentos %s)\n", nd ? nd : "eng", cfg_accents ? "si" : "no");
+	if (old == lang) return;
+	if (str && *str && xls && *xls && str_reload && xls_reload) { // at boot: not created yet
+		str_reload(*str);
+		xls_reload(*xls);
+		if (map && *map && npc_names) npc_names(*map);
+	}
+	if (scr && *scr && load_dialog && knl_free) { // dialogue table at +0x18, GetString strcpy()s from it
+		void **dlg = (void **) (*scr + 0x18);
+		if (*dlg) knl_free(*dlg);
+		*dlg = NULL;
+		load_dialog(*scr);
+	}
+	androidui_reload_text();
+}
 
 static GLuint splash_tex = 0;
 
@@ -325,7 +400,8 @@ void gl_init() {
 /**
  * @brief vitaGL's internal vsync only expects 1 vblank (panel at 60Hz).
  */
-    GLboolean vgl_init_ok = vglInitExtended(0, 960, 544, 6 * 1024 * 1024, SCE_GXM_MULTISAMPLE_NONE);
+    SceGxmMultisampleMode msaa = vitamenu_msaa_mode();
+    GLboolean vgl_init_ok = vglInitExtended(0, 960, 544, 6 * 1024 * 1024, msaa);
     game_log("[GL] vglInitExtended ret=%d\n", (int) vgl_init_ok);
     gl_active = 1;
 }
@@ -337,8 +413,8 @@ void gl_init() {
  * NexusGLThread sleeps to 1000/22 ms); not a vblank divisor, so the main loop sleeps to the period
  * and vsync stays at 1 vblank.
  */
-static void apply_fps(void) {
-    eglSwapInterval(0, cfg_fps == 22 ? 1 : 2);
+void apply_fps(void) {
+    eglSwapInterval(0, cfg_fps == 30 ? 2 : 1);
 }
 
 /**
@@ -356,6 +432,7 @@ int main() {
     init_log();
     config_load();
     config_save(); // writes config.txt/controls.txt with every key, so they can be edited by hand
+    vitamenu_init();
 	game_log("Iniciando Zenonia 3 port (SoLoader)\n");
 
 	int res = so_file_load(&zenonia3_mod, "ux0:data/zenonia3/libgameDSO.so", 0x98000000);
@@ -403,6 +480,7 @@ int main() {
 		NativeResumeClet = (void *)so_symbol(&zenonia3_mod, "Java_com_gamevil_nexus2_Natives_NativeResumeClet");
 		handleCletEvent = (void *)so_symbol(&zenonia3_mod, "Java_com_gamevil_nexus2_Natives_handleCletEvent");
 		zenonia_install_vbuttons_hook(&zenonia3_mod); // ver dynlib.c -- opacidad 0/100 de cruceta+botones de accion
+		set_text_language(0, cfg_lang); // before JNI_OnLoad: .so strings; tables then load from data/<lang>/
 
 		game_log("Symbols: JNI_OnLoad=%p NativeInitDeviceInfo=%p NativeInitWithBufferSize=%p NativeRender=%p NativeResize=%p NativeResumeClet=%p handleCletEvent=%p\n",
 			(void*)Game_JNI_OnLoad, (void*)NativeInitDeviceInfo, (void*)NativeInitWithBufferSize,
@@ -428,6 +506,7 @@ int main() {
 		game_log("Iniciando Bucle Principal...\n");
 
 		sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT, SCE_TOUCH_SAMPLING_STATE_START);
+		sceTouchSetSamplingState(SCE_TOUCH_PORT_BACK, SCE_TOUCH_SAMPLING_STATE_START);
 		sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);
 
 		SceCtrlData pad;
@@ -457,7 +536,8 @@ int main() {
 
 			if (g_ui_status == UI_STATUS_EXIT) break;
 
-			unsigned int pressed = pad.buttons & ~old_buttons;
+			uint32_t read_buttons = vitamenu_read_pad(&pad);
+			unsigned int pressed = read_buttons & ~old_buttons;
 
 /**
  * @brief Start + Select opens/closes the PS Vita options menu (vitamenu.c). Buttons still held
@@ -466,39 +546,39 @@ int main() {
 #define MENU_COMBO (SCE_CTRL_START | SCE_CTRL_SELECT)
 			static uint32_t suppressed = 0;
 			int menu_was_open = vitamenu_active();
-			if ((pad.buttons & MENU_COMBO) == MENU_COMBO && (old_buttons & MENU_COMBO) != MENU_COMBO) {
+			if ((read_buttons & MENU_COMBO) == MENU_COMBO && (old_buttons & MENU_COMBO) != MENU_COMBO) {
 				if (menu_was_open) vitamenu_close(); else vitamenu_open();
 			} else if (menu_was_open) {
-				vitamenu_update(pad.buttons, pressed);
+				vitamenu_update(read_buttons, pressed, &touch);
 			}
 			if (menu_was_open && !vitamenu_active()) {
 				apply_fps();
-				suppressed = pad.buttons;
+				suppressed = read_buttons;
 			}
 			// Hotkeys (outside the menu): R + L toggles the on-screen buttons, R + Select the 30/22 fps.
 			// The combo's buttons are kept out of the actions until released (L is Save by default).
 #define COMBO_VBUTTONS (SCE_CTRL_RTRIGGER | SCE_CTRL_LTRIGGER)
 #define COMBO_FPS      (SCE_CTRL_RTRIGGER | SCE_CTRL_SELECT)
 			if (!vitamenu_active() && !menu_was_open) {
-				if ((pad.buttons & COMBO_VBUTTONS) == COMBO_VBUTTONS && (old_buttons & COMBO_VBUTTONS) != COMBO_VBUTTONS) {
+				if ((read_buttons & COMBO_VBUTTONS) == COMBO_VBUTTONS && (old_buttons & COMBO_VBUTTONS) != COMBO_VBUTTONS) {
 					cfg_vbuttons_opacity = cfg_vbuttons_opacity ? 0 : 100;
 					config_save();
 				}
-				if ((pad.buttons & COMBO_FPS) == COMBO_FPS && (old_buttons & COMBO_FPS) != COMBO_FPS) {
+				if ((read_buttons & COMBO_FPS) == COMBO_FPS && (old_buttons & COMBO_FPS) != COMBO_FPS) {
 					cfg_fps = cfg_fps == 30 ? 22 : 30;
 					apply_fps();
 					config_save();
 				}
-				if ((pad.buttons & SCE_CTRL_RTRIGGER) && (pad.buttons & (SCE_CTRL_LTRIGGER | SCE_CTRL_SELECT)))
-					suppressed |= pad.buttons & (SCE_CTRL_RTRIGGER | SCE_CTRL_LTRIGGER | SCE_CTRL_SELECT);
+				if ((read_buttons & SCE_CTRL_RTRIGGER) && (read_buttons & (SCE_CTRL_LTRIGGER | SCE_CTRL_SELECT)))
+					suppressed |= read_buttons & (SCE_CTRL_RTRIGGER | SCE_CTRL_LTRIGGER | SCE_CTRL_SELECT);
 			}
-			suppressed &= pad.buttons;
-			old_buttons = pad.buttons;
+			suppressed &= read_buttons;
+			old_buttons = read_buttons;
 
 			// Edges of the action state, not of raw buttons: remaps, the stick and opening the menu
 			// (all actions released) all come out as plain press/release events.
 			static uint32_t old_acts = 0;
-			uint32_t acts = vitamenu_active() ? 0 : actions_held(pad.buttons & ~suppressed, &pad);
+			uint32_t acts = vitamenu_active() ? 0 : actions_held(read_buttons & ~suppressed);
 			if (g_ui_status == 4 || g_ui_status == 5) {
 				// ABOUT/HELP: up/down scroll the port's own text view instead of reaching the engine.
 				if (acts & (1u << ACT_UP))   androidui_scroll_info_text(g_ui_status, -8.0f, SCREEN_W, SCREEN_H);
@@ -529,7 +609,9 @@ int main() {
 
 /**< @brief The SCREEN size, not the buffer size. */
 			if (touch.reportNum > 0 && !vitamenu_active()) {
-				int x = touch.report[0].x * GAME_W / 1920;
+				int bar = cfg_aspect ? 54 : 0; /* 27 px side bars, in 1920-wide panel units */
+				int x = (touch.report[0].x - bar) * GAME_W / (1920 - 2 * bar);
+				x = x < 0 ? 0 : x >= GAME_W ? GAME_W - 1 : x;
 				int y = touch.report[0].y * GAME_H / 1088;
 
 				if (!last_touch) {
@@ -602,10 +684,7 @@ int main() {
 			glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
 			glClear(GL_COLOR_BUFFER_BIT);
 
-			if (vitamenu_active()) {
-				// Paused: NativeRender() is not called, the game freezes under the menu.
-				vitamenu_draw(SCREEN_W, SCREEN_H);
-			} else {
+			if (!vitamenu_active() || vitamenu_previewing()) {
 				// Drain every queued event: Android delivers input asynchronously, and the engine itself fires
 				// press+release back-to-back for event 0x1f. One-per-frame added latency and, once the 16-slot
 				// queue filled, silently dropped events (a lost RELEASE = stuck direction).
@@ -615,12 +694,20 @@ int main() {
 					handleCletEvent(jniEnv, NULL, ev->type, ev->p1, ev->p2, ev->p3);
 				}
 
+				if (cfg_aspect) glViewport(27, 0, 906, 544); /* the engine may set it only once */
 				if (NativeRender) NativeRender(jniEnv, NULL);
+				glViewport(0, 0, 960, 544); /* port overlays + their hit tests use the full screen */
 
 				// Logo/title: the port's own splash under the Android-UI art (see androidui.c).
 				if (g_ui_status >= 0 && g_ui_status <= 1) splash_draw();
 				androidui_draw(g_ui_status, SCREEN_W, SCREEN_H);
+			} else {
+				// Paused: NativeRender() is not called, the frozen game frame stays behind the menu.
+				vitamenu_draw(SCREEN_W, SCREEN_H);
 			}
+
+			vitamenu_render();
+			vitamenu_mark_stable();
 
 			if (cfg_fps == 22) {
 				// Fixed 1000/22 ms period from frame to frame, like NexusGLThread; resyncs after a hitch.

@@ -8,6 +8,7 @@
 #include "htmlview.h"
 #include "htmltext.h"
 #include "font.h"
+#include "config.h"
 
 extern void game_log(const char *fmt, ...);
 
@@ -117,6 +118,12 @@ static htmlview *upload_texture(uint32_t *buf, int bw, int bh, float content_h) 
     return v;
 }
 
+void htmlview_free(htmlview *v) {
+    if (!v) return;
+    glDeleteTextures(1, &v->tex);
+    free(v);
+}
+
 htmlview *htmlview_load(const char *name, float panel_w_px, float font_px) {
     gfa_font_init("app0:font.ttf"); // idempotente -- ver font.h
     if (!gfa_font_ready()) {
@@ -128,8 +135,16 @@ htmlview *htmlview_load(const char *name, float panel_w_px, float font_px) {
  * @brief Native size (actual texture size, in px) -- to draw a label (htmlview_make_label()) at its actual size without distortion, or to center it.
  */
     char path[128];
-    snprintf(path, sizeof(path), "ux0:data/zenonia3/html/%s.html", name);
-    FILE *f = fopen(path, "rb");
+    FILE *f = NULL;
+    const char *lang = config_lang_dir(cfg_lang); // translated page first, English fallback
+    if (lang) {
+        snprintf(path, sizeof(path), "ux0:data/zenonia3/assets/data/%s/%s.html", lang, name);
+        f = fopen(path, "rb");
+    }
+    if (!f) {
+        snprintf(path, sizeof(path), "ux0:data/zenonia3/html/%s.html", name);
+        f = fopen(path, "rb");
+    }
     if (!f) {
         snprintf(path, sizeof(path), "app0:html/%s.html", name);
         f = fopen(path, "rb");

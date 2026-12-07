@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<livearea style="a1" format-ver="01.00" content-rev="1">
-	<livearea-background>
-		<image>bg0.png</image>
-	</livearea-background>
-	<gate>
-		<startup-image>startup.png</startup-image>
-	</gate>
+<livearea style="ad0" format-ver="01.00" content-rev="2">
+  <livearea-background><image>bg0.png</image></livearea-background>
+  <frame id="frame1">
+    <liveitem default="on">
+      <image align="center" origin="frame" valign="center" width="280" height="158" x="0" y="-135">startup.png</image>
+      <target>psla:</target>
+    </liveitem>
+  </frame>
 </livearea>

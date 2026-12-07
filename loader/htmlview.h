@@ -12,6 +12,7 @@ typedef struct htmlview htmlview;
  * @brief Load app0:html/<name>.
  */
 htmlview *htmlview_load(const char *name, float panel_w_px, float font_px);
+void htmlview_free(htmlview *v);
 
 /**
  * @brief Load app0:html/<name>.
