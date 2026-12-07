@@ -375,7 +375,7 @@ This project is **free** and will stay free. If you enjoy it, a tip from **$1** 
 ## 👥 Credits
 
 - **Gamevil**: original developer of Zenonia 3.
-- **MetalSyntax**: this port.
+- **[MetalSyntax](https://github.com/MetalSyntax)**: this port.
 - [Andy "The FloW" Nguyen][flow] for the original `.so` loader.
 - [Rinnegatamante][rinne] for vitaGL and lots of help with understanding and debugging the loader.
 - [Bythos][bythos] for the new kubridge with exceptions handling support and short vector VFP emulation and code generation.
