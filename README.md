@@ -13,7 +13,7 @@
   <img src="https://img.shields.io/badge/Title%20ID-PSVZ00003-ff69b4.svg?style=flat-square" alt="Title ID" />
   <img src="https://img.shields.io/badge/Engine-Gamevil%20Nexus2%20%28Clet%29-brightgreen.svg?style=flat-square" alt="Engine" />
   <img src="https://img.shields.io/badge/Renderer-vitaGL%20%28GLES%201.1%29-orange.svg?style=flat-square" alt="Renderer" />
-  <img src="https://img.shields.io/badge/Status-Playable%20%28beta%29-yellowgreen.svg?style=flat-square" alt="Status" />
+  <img src="https://img.shields.io/badge/Status-Playable-success.svg?style=flat-square" alt="Status" />
 </p>
 
 <p align="center">
@@ -41,7 +41,7 @@ distributed here; you need your own copy of the APK.
 
 ## 🎮 Status & Playability
 
-**Status: Playable (beta) (VPK 01.00)** — the game was confirmed running on a real PS Vita: full screen, Gamevil logo,
+**Status: Playable (VPK 01.00)** — the game was confirmed running on a real PS Vita: full screen, Gamevil logo,
 character selection, the intro cutscene and stable gameplay with the buttons (Triangle = Skip, Cross = attack).
 Text, audio, touch, saves and the newer options are still being verified one by one on the console.
 
